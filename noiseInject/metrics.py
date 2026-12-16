@@ -12,10 +12,11 @@ Robustness is summarised from the *retention curve* ret(x) = metric(x) / metric(
   - weibull_beta / weibull_tau:  fit ret ~= exp(-(x / tau) ** beta). beta is the shape of
                failure (beta > 1 = holds then cliff, beta < 1 = early collapse then plateau),
                tau the decay scale. Supplementary; only meaningful once the model genuinely
-               degrades.
+               degrades. The paper does not use it; auc_norm is its robustness metric.
 
 These replace the old NSI (linear slope of performance vs noise), which mischaracterised the
-nonlinear degradation curve and was coupled to baseline performance. See Punt (2026), Methods.
+nonlinear degradation curve and was coupled to baseline performance. auc_norm is defined in
+Punt et al. (2026), Methods.
 
 Both scalars are defined only on bounded, higher-is-better skill metrics (r2 for regression;
 accuracy/f1/precision/recall for classification), whose retention falls from 1 toward 0.
@@ -35,7 +36,7 @@ from typing import Dict, List, Optional, Tuple, Union
 
 
 # Bounded, higher-is-better metrics whose retention curve falls from 1 toward 0, so
-# auc_norm / Weibull are meaningful on them.
+# auc_norm, weibull_beta and weibull_tau are meaningful on them.
 _CURVE_METRICS_REGRESSION = {'r2'}
 _CURVE_METRICS_CLASSIFICATION = {
     'accuracy', 'f1_macro', 'f1_weighted', 'precision_macro', 'recall_macro',
@@ -87,7 +88,8 @@ def _curve_robustness(
         if baseline_threshold is not None and abs(base) >= 1e-10:
             warnings.warn(
                 f"baseline {base:.4g} below baseline_threshold {baseline_threshold}; "
-                "auc_norm / Weibull set to NaN (model too weak to assess degradation)."
+                "auc_norm, weibull_beta, weibull_tau and curve_stable set to NaN "
+                "(model too weak to assess degradation)."
             )
         return {
             'auc_norm': np.nan, 'weibull_beta': np.nan,

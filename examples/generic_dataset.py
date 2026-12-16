@@ -120,7 +120,7 @@ def analyze_model_robustness(X_train, y_train, X_test, y_test,
         predictions[sigma] = model_copy.predict(X_test)
         
         r2 = model_copy.score(X_test, y_test)
-        print(f"   σ={sigma:.4f} (×{mult}): R²={r2:.4f}")
+        print(f"   σ={sigma:.4f} (level {k}): R²={r2:.4f}")
     
     # Calculate metrics
     print("\n3. Calculating metrics...")
@@ -134,7 +134,6 @@ def analyze_model_robustness(X_train, y_train, X_test, y_test,
     print(f"{'='*70}")
     print(f"Baseline R²:     {summary['baseline_r2']:.4f}")
     print(f"auc_norm (R²):   {summary['auc_norm_r2']:.4f}")
-    print(f"Weibull β:       {summary['weibull_beta_r2']:.2f}")
     print(f"Retention:       {summary['retention_pct_r2']:.2f}%")
     print(f"{'='*70}")
     
@@ -223,7 +222,7 @@ def compare_strategies(X_train, y_train, X_test, y_test, model=None):
     for condition in conditions:
         print(f"\n{condition} ...")
 
-        # Test (>=4 noise levels so the Weibull fit is well-posed)
+        # Test (several noise levels, so the retention curve has a shape)
         predictions = {}
         for k in [0.0, 0.2, 0.5, 0.75, 1.0]:
             s = k * label_sd
@@ -231,7 +230,7 @@ def compare_strategies(X_train, y_train, X_test, y_test, model=None):
             result = injector.inject_verbose(y_train, s)
             y_noisy = result.y_noisy
             if k:
-                print(f"  level {k}: asked {s:.4f}, delivered {result.delivered_dose:.4f}")
+                print(f"  level {k}: asked {s:.4f}, delivered {result.realised_dose_label_units:.4f}")
 
             model_copy = type(model)(**model.get_params())
             model_copy.fit(X_train, y_noisy)

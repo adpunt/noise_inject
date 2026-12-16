@@ -9,7 +9,7 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="noiseInject",
-    version="1.0.0",
+    version="1.1.0",
     author="Adelaide Punt",
     description="Framework for testing ML model robustness to label noise",
     long_description=long_description,
@@ -30,7 +30,7 @@ setup(
     install_requires=[
         "numpy>=1.19.0",
         "pandas>=1.1.0",
-        "scipy>=1.5.0",
+        "scipy>=1.6.0",
         "scikit-learn>=0.24.0",
     ],
     extras_require={

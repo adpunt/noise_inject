@@ -256,7 +256,6 @@ def test_moleculenet_robustness():
     print(f"{'='*70}")
     print(f"Baseline R²:     {summary['baseline_r2']:.4f}")
     print(f"auc_norm (R²):   {summary['auc_norm_r2']:.4f}")
-    print(f"Weibull β:       {summary['weibull_beta_r2']:.2f}")
     print(f"Retention:       {summary['retention_pct_r2']:.2f}%")
     print(f"{'='*70}")
     
@@ -296,7 +295,7 @@ def compare_noise_strategies():
     for condition in conditions:
         print(f"\nTesting {condition} ...")
 
-        # Test (>=4 noise levels so the Weibull fit is well-posed)
+        # Test (several noise levels, so the retention curve has a shape)
         predictions = {}
         for k in [0.0, 0.2, 0.5, 0.75, 1.0]:
             s = k * label_sd

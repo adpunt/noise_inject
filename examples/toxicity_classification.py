@@ -204,7 +204,7 @@ def compare_classification_strategies(X_train, y_train, X_test, y_test):
         )
         print(f"Calibrated flip_prob: {flip_prob:.4f}")
         
-        # Test at several levels (>=4 so the Weibull fit is well-posed)
+        # Test at several levels (several, so the retention curve has a shape)
         predictions = {}
         for mult in [0.0, 0.5, 1.0, 1.5, 2.0]:
             fp = flip_prob * mult

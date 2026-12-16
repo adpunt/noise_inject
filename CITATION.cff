@@ -3,18 +3,14 @@ message: "If you use this software, please cite it as below."
 authors:
   - family-names: Punt
     given-names: Adelaide
-    # orcid: "https://orcid.org/0000-0000-0000-0000"  # TODO: add your ORCID
     affiliation: University of Oxford
 title: "NoiseInject: A Framework for Label Noise Robustness Testing"
-version: 1.0.0
-doi: "10.5281/zenodo.20532710"
-date-released: 2026-06-03
+version: 1.1.0
+# Concept DOI: always resolves to the latest archived version on Zenodo.
+doi: "10.5281/zenodo.20531238"
+date-released: 2026-10-23
 url: "https://github.com/adpunt/noise_inject"
-preferred-citation:
-  type: article
-  authors:
-    - family-names: Punt
-      given-names: Adelaide
-  title: "NoiseInject: Systematic evaluation of model robustness to label noise in cheminformatics"
-  journal: "Journal of Cheminformatics"
-  year: 2026
+repository-code: "https://github.com/adpunt/noise_inject"
+license: MIT
+# The accompanying article is under review at the Journal of Cheminformatics.
+# Add it here as preferred-citation once it is published and has a DOI.

@@ -181,7 +181,7 @@ def test_noise_robustness(X_train, y_train, X_test, y_test,
         X_train, y_train: Training data
         X_test, y_test: Test data (clean labels)
         condition: Noise condition to use, e.g. 'gaussian', 'student_t_nu5',
-                   'censoring_25' -- see noiseInject.CONDITIONS
+                   'censoring' -- see noiseInject.CONDITIONS
         model_name: Name for display
     
     Returns:
@@ -212,8 +212,8 @@ def test_noise_robustness(X_train, y_train, X_test, y_test,
         result = injector.inject_verbose(y_train, sigma)
         y_train_noisy = result.y_noisy
         if k:
-            print(f"      delivered {result.delivered_dose:.4f}"
-                  f" ({result.delivered_dose_fraction_of_sd:.3f} of the spread)")
+            print(f"      delivered {result.realised_dose_label_units:.4f}"
+                  f" ({result.realised_dose_fraction_of_spread:.3f} of the spread)")
         
         # Train model
         from xgboost import XGBRegressor
@@ -239,7 +239,6 @@ def test_noise_robustness(X_train, y_train, X_test, y_test,
     summary = summary_df.iloc[0]
     print(f"  Baseline R²:     {summary['baseline_r2']:.4f}")
     print(f"  auc_norm (R²):   {summary['auc_norm_r2']:.4f}")
-    print(f"  Weibull β:       {summary['weibull_beta_r2']:.2f}")
     print(f"  Retention:       {summary['retention_pct_r2']:.2f}%")
     
     return per_sigma_df, summary_df

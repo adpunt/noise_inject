@@ -28,7 +28,8 @@ from .core import NoiseInjectorClassification
 # `NoiseInjectorRegression` now solves for its own scale in closed form --
 # scale = target_dose / unit_dose -- which is exact, deterministic, and
 # identical to the Rust implementation. Pass the target dose to inject()
-# directly; there is no calibration step. See NOISE_DESIGN.md sections 1 and 6.
+# directly; there is no calibration step. See NOISE_DESIGN.md sections 1 and 6
+# (in the qsar_qm_models repository).
 
 
 # ============================================================================
@@ -42,6 +43,8 @@ def calibrate_flip_probability(
     random_state: Optional[int] = None,
     max_iterations: int = 20,
     tolerance: float = 0.01,
+    groups: Optional[np.ndarray] = None,
+    selection_state: Optional[int] = None,
     **strategy_params
 ) -> float:
     """
@@ -56,6 +59,12 @@ def calibrate_flip_probability(
         random_state: Random seed for reproducibility
         max_iterations: Maximum binary search iterations
         tolerance: Convergence tolerance
+        groups: One integer group id per label, for `grouped_flip`. Pass the
+            SAME array to the injection call as `reference_groups`, or the two
+            choose different groups and the rate calibrated here is not the rate
+            delivered.
+        selection_state: Seed for which groups `grouped_flip` mislabels. Must be
+            the injection call's seed, for the same reason.
         **strategy_params: Strategy-specific parameters
     
     Returns:
@@ -68,17 +77,19 @@ def calibrate_flip_probability(
         >>> y_noisy = injector.inject(y_train, flip_prob_cal)
     """
     y_train = np.asarray(y_train).flatten()
-    injector = NoiseInjectorClassification(strategy=strategy, random_state=random_state)
-    
+    injector = NoiseInjectorClassification(strategy=strategy, random_state=random_state,
+                                           selection_state=selection_state)
+
     # Binary search bounds
     flip_prob_low = 0.0
     flip_prob_high = 1.0
-    
+
     # Binary search
     for iteration in range(max_iterations):
         flip_prob_mid = (flip_prob_low + flip_prob_high) / 2
-        
-        y_noisy = injector.inject(y_train, flip_prob_mid, **strategy_params)
+
+        y_noisy = injector.inject(y_train, flip_prob_mid, groups=groups,
+                                  **strategy_params)
         effective_flip_rate = injector.get_effective_flip_rate(y_train, y_noisy)
         
         error = abs(effective_flip_rate - target_flip_rate)

@@ -3,12 +3,13 @@ NoiseInject Uncertainty Module
 Calibration / uncertainty-quality metrics for probabilistic regression models,
 evaluated across noise levels (mirrors metrics.calculate_noise_metrics).
 
-Metrics follow the definitions in Punt (2026), Methods:
+Metrics (the first four are the ones reported in Punt et al. (2026), Methods):
   - Uncertainty-error Spearman rho:  spearman(u, |y - y_hat|)
   - Uncertainty-noise Spearman rho:  spearman(u, |injected noise|)
   - Coverage(k-sigma):  mean( |y - y_hat| <= k * u ),  targets 68% (k=1), 95% (k=2)
-  - ECE:  sum_b (|B_b| / N) * |mean_u_b - mean_error_b|, binned into deciles by u
   - Mean interval width:  mean( 2 * u )
+  - ECE:  sum_b (|B_b| / N) * |mean_u_b - mean_error_b|, binned into deciles by u.
+          Still computed and returned; the paper does not use it.
 """
 
 import numpy as np

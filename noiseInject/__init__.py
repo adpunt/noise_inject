@@ -13,6 +13,8 @@ from .core import (
     CONDITIONS,
     REGRESSION_STRATEGIES,
     REGRESSION_DISTRIBUTIONS,
+    CLASSIFICATION_STRATEGIES,
+    GROUPED_CLASSIFICATION_STRATEGIES,
 )
 
 from .relative import (
@@ -25,7 +27,8 @@ from .relative import (
 
 from .calibration import (
     # Classification calibration. Regression needs none: every condition
-    # solves for its own scale in closed form -- see NOISE_DESIGN.md section 1.
+    # solves for its own scale in closed form -- see NOISE_DESIGN.md section 1
+    # (in the qsar_qm_models repository).
     calibrate_flip_probability,
     calibrate_multiple_flip_probabilities
 )
@@ -42,7 +45,7 @@ from .metrics import (
 
 from .uncertainty import calculate_uncertainty_metrics
 
-__version__ = '1.0.0'
+__version__ = '1.1.0'
 
 __all__ = [
     # Core classes
@@ -55,6 +58,8 @@ __all__ = [
     # The condition registry
     'CONDITIONS',
     'REGRESSION_STRATEGIES',
+    'CLASSIFICATION_STRATEGIES',
+    'GROUPED_CLASSIFICATION_STRATEGIES',
     'REGRESSION_DISTRIBUTIONS',
     # Conditions sized in a caller-supplied unit
     'RelativeNoiseInjector',

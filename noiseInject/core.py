@@ -90,12 +90,79 @@ CONDITIONS: Dict[str, Dict[str, Any]] = {
 REGRESSION_STRATEGIES = ('uniform', 'grouped_wider', 'grouped_shifted', 'outlier', 'censoring')
 REGRESSION_DISTRIBUTIONS = ('gaussian', 'student_t', 'laplace')
 
+CLASSIFICATION_STRATEGIES = ('uniform', 'class_imbalance', 'binary_asymmetric',
+                             'instance_noise', 'class_dependent',
+                             'confusion_directed', 'grouped_flip')
+
+# The classification conditions that need one integer group id per molecule.
+GROUPED_CLASSIFICATION_STRATEGIES = ('grouped_flip',)
+
 # Conditions whose per-molecule noise scale is the same for every molecule.
 # grouped-shifted belongs here: every group's offset is drawn from the same
 # distribution, so every molecule is equally affected in expectation and the
 # scale carries no per-molecule information -- what differs by group is the
 # DIRECTION, which is the mechanism, not a magnitude a model could rank.
 _CONSTANT_SCALE_STRATEGIES = ('uniform', 'grouped_shifted')
+
+
+# ---------------------------------------------------------------------------
+# WHO GETS HIT -- shared by the regression and classification injectors
+# ---------------------------------------------------------------------------
+# These three were methods of NoiseInjectorRegression until 2026-12-16, when the
+# classification grouped flip needed the same group selection. They are module
+# level so there is ONE implementation of each: the methods below delegate here,
+# and every existing caller of the methods keeps working. A specification with
+# two implementations is how the two halves of this study drifted apart before.
+
+def selection_rng(seed) -> np.random.RandomState:
+    """The generator for WHO gets hit, XORed away from the shape draws.
+
+    The XOR keeps the selection stream separate from the shape stream even when
+    both are derived from one number, so a caller may hand the same seed to both.
+    """
+    if seed is None:
+        return np.random.RandomState()
+    return np.random.RandomState((int(seed) ^ 0x5CA1E) & 0xFFFFFFFF)
+
+
+def require_groups(groups, n):
+    """The group assignment, checked for presence and length."""
+    if groups is None:
+        raise ValueError(
+            "grouped noise needs a group assignment: pass groups=<array of ints>, "
+            "one per molecule (e.g. from assign_scaffold_groups)")
+    groups = np.asarray(groups).flatten()
+    if len(groups) != n:
+        raise ValueError(f"groups has length {len(groups)}, labels have {n}")
+    return groups
+
+
+def select_affected_group_ids(groups: np.ndarray, f: float,
+                              sel: np.random.RandomState) -> set:
+    """Choose whole groups until the affected MOLECULE fraction is closest to f.
+
+    Selecting a fraction of *groups* is what the first draft did, and it does
+    not control who gets hit: real Murcko scaffolds are very unevenly sized.
+    Measured on 10,000 QM9 molecules, where 32% share one empty (acyclic)
+    scaffold, a nominal group fraction of 0.2 delivered an affected molecule
+    fraction anywhere between 0.067 and 0.551. So select by molecule count,
+    stop at the closest approach to f, and record what was realised.
+    """
+    uniq, inverse = np.unique(groups, return_inverse=True)
+    sizes = np.bincount(inverse, minlength=len(uniq))
+    n = len(groups)
+    order = sel.permutation(len(uniq))
+
+    chosen = []
+    cum = 0
+    for g in order:
+        if cum > 0 and abs((cum + sizes[g]) / n - f) > abs(cum / n - f):
+            continue  # this group overshoots; try a smaller one
+        chosen.append(g)
+        cum += sizes[g]
+        if cum / n >= f:
+            break
+    return {uniq[i] for i in chosen}
 
 
 def dose_tolerance(shape, effective_n, nu=None):
@@ -301,7 +368,11 @@ class NoiseInjectorRegression:
     @classmethod
     def from_condition(cls, condition: str, random_state: Optional[int] = None,
                        selection_state: Optional[int] = None):
-        """Build from a registry name, e.g. 'student_t_nu5' or 'censoring_25'."""
+        """Build from a registry name, e.g. 'student_t_nu5' or 'censoring'.
+
+        Censoring has one registry entry. Its level is the fraction clipped, and
+        the reported name (e.g. 'censoring_25') is derived from that level.
+        """
         if condition not in CONDITIONS:
             raise ValueError(f"unknown condition {condition!r}; known: {sorted(CONDITIONS)}")
         spec = dict(CONDITIONS[condition])
@@ -434,9 +505,7 @@ class NoiseInjectorRegression:
         seed = getattr(self, 'selection_state', None)
         if seed is None:
             seed = self.random_state
-        if seed is None:
-            return np.random.RandomState()
-        return np.random.RandomState((int(seed) ^ 0x5CA1E) & 0xFFFFFFFF)
+        return selection_rng(seed)
 
     def scale_map(self, y: np.ndarray, groups: Optional[np.ndarray] = None,
                   reference_groups: Optional[np.ndarray] = None,
@@ -507,43 +576,13 @@ class NoiseInjectorRegression:
 
         raise AssertionError(f"unhandled strategy {self.strategy!r}")
 
+    _require_groups = staticmethod(require_groups)
+
     @staticmethod
-    def _require_groups(groups, n):
-        if groups is None:
-            raise ValueError(
-                "grouped noise needs a group assignment: pass groups=<array of ints>, "
-                "one per molecule (e.g. from assign_scaffold_groups)")
-        groups = np.asarray(groups).flatten()
-        if len(groups) != n:
-            raise ValueError(f"groups has length {len(groups)}, labels have {n}")
-        return groups
-
-    def _select_affected_group_ids(self, groups: np.ndarray, f: float,
+    def _select_affected_group_ids(groups: np.ndarray, f: float,
                                    sel: np.random.RandomState) -> set:
-        """Choose whole groups until the affected MOLECULE fraction is closest to f.
-
-        Selecting a fraction of *groups* is what the first draft did, and it does
-        not control who gets hit: real Murcko scaffolds are very unevenly sized.
-        Measured on 10,000 QM9 molecules, where 32% share one empty (acyclic)
-        scaffold, a nominal group fraction of 0.2 delivered an affected molecule
-        fraction anywhere between 0.067 and 0.551. So select by molecule count,
-        stop at the closest approach to f, and record what was realised.
-        """
-        uniq, inverse = np.unique(groups, return_inverse=True)
-        sizes = np.bincount(inverse, minlength=len(uniq))
-        n = len(groups)
-        order = sel.permutation(len(uniq))
-
-        chosen = []
-        cum = 0
-        for g in order:
-            if cum > 0 and abs((cum + sizes[g]) / n - f) > abs(cum / n - f):
-                continue  # this group overshoots; try a smaller one
-            chosen.append(g)
-            cum += sizes[g]
-            if cum / n >= f:
-                break
-        return {uniq[i] for i in chosen}
+        """`select_affected_group_ids` above; one implementation, two injectors."""
+        return select_affected_group_ids(groups, f, sel)
 
     # ------------------------------------------------------------------
     # THE DOSE SOLVER
@@ -1002,43 +1041,67 @@ class NoiseInjectorClassification:
         - instance_noise: Random per-sample flip probability
         - class_dependent: Each class has its own flip probability
         - confusion_directed: Realistic confusion patterns with directed flips
+        - grouped_flip: Whole groups mislabelled toward one class
     """
-    
-    def __init__(self, strategy: str = 'uniform', random_state: Optional[int] = None):
+
+    def __init__(self, strategy: str = 'uniform', random_state: Optional[int] = None,
+                 selection_state: Optional[int] = None):
         """
         Initialize NoiseInjectorClassification.
-        
+
         Args:
-            strategy: One of ['uniform', 'class_imbalance', 'binary_asymmetric', 
-                              'instance_noise', 'class_dependent', 'confusion_directed']
+            strategy: One of ['uniform', 'class_imbalance', 'binary_asymmetric',
+                              'instance_noise', 'class_dependent',
+                              'confusion_directed', 'grouped_flip']
             random_state: Random seed for reproducibility
+            selection_state: Seed for WHICH groups are mislabelled, separate from
+                the seed for the flips themselves. Used by `grouped_flip` only.
+                A caller that varies `random_state` per flip rate must pin this
+                to something that does NOT vary with the rate, or the
+                mislabelled families change from one rate to the next -- the
+                same requirement the regression injector documents at
+                `selection_rng`. None falls back to `random_state`.
         """
-        valid_strategies = ['uniform', 'class_imbalance', 'binary_asymmetric', 
-                          'instance_noise', 'class_dependent', 'confusion_directed']
+        valid_strategies = list(CLASSIFICATION_STRATEGIES)
         if strategy not in valid_strategies:
             raise ValueError(f"Strategy must be one of {valid_strategies}")
-        
+
         self.strategy = strategy
+        self.random_state = random_state
+        self.selection_state = selection_state
         self.rng = np.random.RandomState(random_state)
-    
-    def inject(self, y: np.ndarray, flip_probability: float, **strategy_params) -> np.ndarray:
+
+    def _selection_rng(self) -> np.random.RandomState:
+        """The generator for WHICH groups are mislabelled. See `selection_rng`."""
+        seed = self.selection_state
+        if seed is None:
+            seed = self.random_state
+        return selection_rng(seed)
+
+    def inject(self, y: np.ndarray, flip_probability: float,
+               groups: Optional[np.ndarray] = None, **strategy_params) -> np.ndarray:
         """
         Inject label noise into classification targets.
-        
+
         Args:
             y: Class labels (1D numpy array of integers)
             flip_probability: Base flip probability (0.0 to 1.0)
+            groups: One integer group id per label. Required by `grouped_flip`
+                and ignored by the other six.
             **strategy_params: Strategy-specific parameters
-        
+
         Returns:
             Noisy class labels
         """
         y = np.asarray(y).flatten()
-        
+
         if not np.issubdtype(y.dtype, np.integer):
             # Try to convert to integer
             y = y.astype(int)
-        
+
+        if self.strategy == 'grouped_flip':
+            return self._grouped_flip(y, flip_probability, groups=groups,
+                                      **strategy_params)
         if self.strategy == 'uniform':
             return self._uniform(y, flip_probability)
         elif self.strategy == 'class_imbalance':
@@ -1242,9 +1305,199 @@ class NoiseInjectorClassification:
             )
             
             y_noisy[cls_mask] = new_labels
-        
+
         return y_noisy
-    
+
+    # ------------------------------------------------------------------
+    # GROUPED FLIP
+    # ------------------------------------------------------------------
+    # ADDED 2026-12-16, at the author's request: "grouped flip probably should
+    # be built". It is the classification parallel of the regression condition
+    # `grouped_shifted`, where each scaffold family's labels are pushed in one
+    # direction and the six flip models above had no counterpart to it. What it
+    # models, in her words the same day: "one source or scaffold family
+    # mislabels in one direction".
+    #
+    # Two things are borrowed, one from each regression grouped condition:
+    # WHICH families are hit comes from `grouped_wider` -- whole families chosen
+    # until they cover a target share of the molecules, by the molecule-count
+    # rule in `select_affected_group_ids`, not a share of families. The
+    # ONE-DIRECTION part comes from `grouped_shifted`, where a family's offset is
+    # a single draw and so pushes every label in that family the same way; here
+    # one class per family plays the part of the offset's sign.
+    #
+    # It is built, available and unrun: the author has not said it runs, and it
+    # is in no experiment's condition list and in no ledger plan.
+    #
+    # WHAT MAY DIFFER BETWEEN FOLDS, AND WHAT MAY NOT (fixed 2026-12-16, after a
+    # crash check measured it). The rule
+    # `tests/test_noise_is_a_property_of_the_molecule.py` gates, as amended on
+    # 2026-09-27: the random DRAW is one per molecule and depends on no label, so
+    # a molecule carries the same draw in every fold it trains in; the CONSTANTS
+    # that act on that draw come from the fold's own training labels. Here the
+    # per-molecule draw is one uniform over the whole label column, indexed by
+    # the molecule's position, exactly as `_uniform` and the other five flip
+    # models draw theirs; the family's target class is drawn from the family id
+    # itself. The flip probability, and which families are chosen, are the
+    # per-fold constants -- the families come from the training molecules, as
+    # grouped-wider's do, and choosing them over the whole column instead would
+    # let held-out molecules decide which training molecules are mislabelled.
+    #
+    # Two earlier shapes were measured and replaced on the same 395-molecule,
+    # five-fold fixture, counting molecule-fold pairs whose label moved in one of
+    # a molecule's training folds and not in another, out of 1,580:
+    #   - one `rand(len(wrong))` per chosen family, in sorted family order: a
+    #     molecule's position in the random stream depended on how many flippable
+    #     labels the earlier chosen families held, and on the labels themselves.
+    #     Family 34 was chosen in fold 0 and fold 3 with the same target class and
+    #     the same flip probability, and its 13 molecules agreed in 11.
+    #   - the target class drawn from the selection stream in the order the chosen
+    #     families came out of it: a family's class then depended on which other
+    #     families were chosen, so it changed between folds.
+    #
+    # The shape below is NOT zero on that count, and the two per-fold constants
+    # are why. Measured 2026-12-16 on the same 395-molecule, five-fold fixture,
+    # molecule-fold pairs out of 1,580 whose label moved in one training fold and
+    # not in another: 24 with both constants taken from each fold, 19 with the
+    # flip probability of fold 0 used in every fold and the families still per
+    # fold, 7 with the families of fold 0 and the flip probability still per
+    # fold, 0 with both taken from fold 0. `grouped_wider` carries the same
+    # per-fold family choice -- on the 600-molecule fixture of
+    # tests/test_noise_is_a_property_of_the_molecule.py, family 22 is widened in
+    # fold 0 and fold 1 and not in folds 2, 3 and 4 -- and that gate passes it
+    # because it divides the per-molecule noise scale out and measures the draw.
+    # A flip has no scale to divide out: the delivered flip is the draw and the
+    # two constants together. Whether the families are instead chosen once over
+    # the whole label column, which on that fixture gives 0 of 1,580 and hands
+    # the choice to held-out molecules, is the author's to decide and is not
+    # decided here.
+
+    def _grouped_flip_targets(self, y: np.ndarray,
+                              groups: Optional[np.ndarray] = None,
+                              reference_groups: Optional[np.ndarray] = None,
+                              group_fraction: float = 0.2,
+                              toward: Optional[int] = None):
+        """[(target class, positions in `y` that can flip to it)], one per group.
+
+        `reference_groups` is the assignment the SELECTION is made on, defaulting
+        to `groups`, exactly as `NoiseInjectorRegression.scale_map` takes it: the
+        flip rate is calibrated on the training labels and then applied to the
+        whole label column, so both calls must choose the same families. Pass the
+        training rows' groups as `reference_groups` in both.
+        """
+        groups = require_groups(groups, len(y))
+        ref_g = (groups if reference_groups is None
+                 else np.asarray(reference_groups).flatten())
+        f = float(group_fraction)
+        if not 0.0 < f <= 1.0:
+            raise ValueError(f"group_fraction must lie in (0, 1], got {f}")
+        classes = np.unique(y)
+        if len(classes) < 2:
+            raise ValueError(
+                f"grouped_flip pushes labels toward one of the classes present and "
+                f"needs at least two of them; got {len(classes)}")
+
+        sel = self._selection_rng()
+        # One number off the selection stream BEFORE any family is chosen, so it
+        # is a property of the seed alone and not of how many families this call
+        # saw. It seeds the per-family class draws below.
+        class_base = int(sel.randint(0, 2 ** 31 - 1))
+        chosen = sorted(select_affected_group_ids(ref_g, f, sel))
+
+        out = []
+        for gid in chosen:
+            target = (self._family_target_class(gid, classes, class_base)
+                      if toward is None
+                      else np.asarray(toward).astype(classes.dtype).item())
+            idx = np.where(groups == gid)[0]
+            out.append((target, idx[y[idx] != target]))
+        return out
+
+    @staticmethod
+    def _family_target_class(gid, classes: np.ndarray, class_base: int):
+        """The class family `gid` is mislabelled toward.
+
+        Drawn from a generator seeded by the family id itself, so the class is a
+        property of the family. Drawing it from the selection stream in the order
+        the chosen families came out of that stream made a family's class depend
+        on which OTHER families were chosen: the calibration call sees the
+        training rows and the injection call sees the whole column, and five
+        folds choose five different sets of families, so the same family was
+        pushed toward a different class from one fold to the next.
+        """
+        r = np.random.RandomState([int(class_base) & 0xFFFFFFFF,
+                                   int(gid) & 0xFFFFFFFF])
+        return classes[r.randint(len(classes))]
+
+    def _grouped_flip(self, y: np.ndarray, flip_probability: float,
+                      groups: Optional[np.ndarray] = None,
+                      reference_groups: Optional[np.ndarray] = None,
+                      group_fraction: float = 0.2,
+                      toward: Optional[int] = None) -> np.ndarray:
+        """Whole groups mislabelled toward one class, the rest left alone.
+
+        Groups are chosen until they cover `group_fraction` of the labels. Inside
+        a chosen group every label that is not already the group's target class
+        flips to it with probability `flip_probability`; outside the chosen
+        groups nothing flips. `toward` fixes the target class for every group
+        instead of drawing one per group.
+
+        The flip is one-directional WITHIN a group, which is the mechanism being
+        tested. Across groups the direction varies, because each group draws its
+        own target class -- the same shape as `grouped_shifted`, whose offsets
+        are drawn per group and are not centred.
+        """
+        groups = require_groups(groups, len(y))
+        plan = self._grouped_flip_targets(
+            y, groups=groups, reference_groups=reference_groups,
+            group_fraction=group_fraction, toward=toward)
+        p = min(1.0, max(0.0, float(flip_probability)))
+
+        y_noisy = y.copy()
+        can_flip = 0
+        # ONE uniform per molecule, over the whole label column, indexed by the
+        # molecule's position -- the draw `_uniform` and the other five flip
+        # models make. Drawn before the loop and for every molecule, including
+        # the ones no chosen family holds, so a molecule's draw does not depend
+        # on which families were chosen, on how many flippable labels the earlier
+        # chosen families held, or on any label.
+        u = self.rng.rand(len(y))
+        for target, wrong in plan:
+            can_flip += len(wrong)
+            if len(wrong) == 0:
+                continue
+            # Integer indices, as in _binary_asymmetric: chained boolean
+            # indexing assigns into a copy and silently does nothing.
+            y_noisy[wrong[u[wrong] < p]] = target
+        if can_flip == 0:
+            raise ValueError(
+                "grouped_flip chose no label it could flip: every label in the "
+                "chosen groups already carries that group's target class, so this "
+                "would return the labels unchanged under a grouped name. Check "
+                "that `groups` and `reference_groups` describe the same molecules.")
+        return y_noisy
+
+    def reachable_flip_rate(self, y: np.ndarray,
+                            groups: Optional[np.ndarray] = None,
+                            **strategy_params) -> float:
+        """The largest share of `y` this condition can flip, at probability 1.
+
+        1.0 for the six flip models: any label can flip. `grouped_flip` leaves
+        every label outside the chosen groups alone, and every label already
+        carrying its group's target class alone, so its ceiling is the share of
+        labels that sit in a chosen group and differ from that group's target.
+        At group_fraction 0.2 on a balanced binary set that is about 0.10, and a
+        target flip rate above the ceiling cannot be delivered -- the flip-rate
+        search in `calibration.py` would run to p = 1.0 and return quietly.
+        """
+        y = np.asarray(y).flatten()
+        if not np.issubdtype(y.dtype, np.integer):
+            y = y.astype(int)
+        if self.strategy != 'grouped_flip':
+            return 1.0
+        plan = self._grouped_flip_targets(y, groups=groups, **strategy_params)
+        return float(sum(len(wrong) for _, wrong in plan)) / len(y)
+
     def get_effective_flip_rate(self, y_clean: np.ndarray, y_noisy: np.ndarray) -> float:
         """Calculate effective flip rate (fraction of labels that changed)."""
         y_clean = np.asarray(y_clean).flatten()
